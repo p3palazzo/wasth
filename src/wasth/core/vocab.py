@@ -10,7 +10,10 @@ from dataclasses import dataclass
 from graphlib import CycleError, TopologicalSorter
 from typing import Self
 
-from arqtrad_schema.datamodel.arqtrad_schema_pydantic import NarrowerConceptReference
+from arqtrad_schema.datamodel.arqtrad_schema_pydantic import (
+    NarrowerConceptReference,
+    SkosBroaderRelation,
+)
 from rdflib import Graph
 
 from wasth.models import Concept
@@ -40,28 +43,14 @@ class Vocabulary:
         graph = build_vocabulary_graph(models)
         return cls(concepts=concepts, graph=graph, load_errors=load_errors)
 
-    # -------------------------------------------------------------- graph
-    def _broader_graph(self) -> dict[str, set[str] | None]:
-        return {cid: set(c.broader_ids) for cid, c in self.concepts.items()}
-
-    def ancestors(self, cid: str) -> set[str]:
-        graph, seen, stack = self._broader_graph(), set(), [cid]
-        while stack:
-            for parent in graph.get(stack.pop(), ()):
-                if parent and parent not in seen:
-                    seen.add(parent)
-                    stack.append(parent)
-        return seen
-
-    def descendants(self, cid: str) -> set[str]:
-        return {o for o in self.concepts if cid in self.ancestors(o)}
-
-    def top_concepts(self) -> list[str]:
-        return sorted(cid for cid, c in self.concepts.items() if not c.broader_ids)
-
     # ------------------------------------------------------------- checks
     def check(self) -> list[str]:
-        """Devolve uma lista de problemas legíveis (vazia = vocabulário íntegro)."""
+        """Retorna uma lista de problemas legíveis (vazia = vocabulário íntegro).
+
+        :param self: O próprio vocabulário.
+        :return: Lista com mensagens de erro, se houver.
+        :rtype: list[str]
+        """
         problems = [f"{where}: {msg}" for where, msg in self.load_errors]
 
         # Alvos inexistentes (mapping aponta para vocabulários externos: ignorado).
@@ -75,26 +64,63 @@ class Vocabulary:
 
         # Ciclos em broader.
         try:
-            TopologicalSorter(self._broader_graph()).prepare()
+            TopologicalSorter(self._broader_dict()).prepare()
         except CycleError as exc:
             problems.append(f"Ciclo em `broader`: {' -> '.join(map(str, exc.args[1]))}")
             return problems  # ancestors() abaixo assume ausência de ciclos
 
         for cid, c in self.concepts.items():
+            relation_ids = c.relation_ids or set()
             # SKOS S27: related não pode ligar um conceito a seu ancestral/descendente.
-            for other in c.relation_ids & self.concepts.keys():
-                if other in self.ancestors(cid) or cid in self.ancestors(other):
+            for other in relation_ids & self.concepts.keys():
+                if other in self.hierarchy_up(
+                    self.concepts[cid]
+                ) or cid in self.hierarchy_up(self.concepts[other]):
                     problems.append(f"""
                     {cid}: `relation` com {other!r}, que é ancestral/descendente (viola SKOS S27).
                     """)
                 # skos:related é simétrica.
-                elif cid not in self.concepts[other].relation_ids:
+                elif cid not in (self.concepts[other].relation_ids or set()):
                     problems.append(f"{cid}: `relation` com {other!r} não é recíproca.")
 
             # A descrição da classe exige citação bibliográfica.
             if not c.bibliographic_citation:
                 problems.append(f"{cid}: sem `bibliographic_citation`.")
         return problems
+
+    def _broader_dict(self) -> dict[str, set[str]]:
+        """Retorna um dicionário com cada id de conceito e os respetivos ancestrais."""
+        broader_dict = {}
+        for id, c in self.concepts.items():
+            if c.concept_type == "facet" or not c.broader_ids:
+                continue
+            broader_dict[id] = set(c.broader_ids)
+        return broader_dict
+
+    def hierarchy_up(
+        self, concept: Concept
+    ) -> list[tuple[Concept, SkosBroaderRelation]]:
+        """Constrói a árvore hierárquica de um conceito para cima usando os termos preferenciais.
+
+        :param concept: Um conceito qualquer deste Vocabulário.
+        :return: Uma lista contendo para cada nível hierárquico um Conceito e o tipo de relação que
+        ele tem com o conceito inferior, se houver.
+        :rtype: list[tuple[Concept, SkosBroaderRelation]] | None
+        """
+        tree: list[tuple[Concept, SkosBroaderRelation]] = []
+        current = concept
+
+        while current.broader_preferred:
+            parent_refid, parent_match = current.broader_preferred
+            parent = self.concepts[parent_refid]
+            tree.append((parent, parent_match))
+            current = parent
+
+        return tree[::-1]
+
+    def top_concepts(self) -> list[str]:
+        """Retorna o conceito mais alto na árvore hierárquica de cada conceito."""
+        return sorted(cid for cid, c in self.concepts.items() if not c.broader_ids)
 
     # ----------------------------------------------------- derived fields
     def with_derived_narrower(self) -> dict[str, Concept]:

@@ -13,6 +13,7 @@ from arqtrad_schema.datamodel.arqtrad_schema_pydantic import (
     GeographicExtent,
     GeographicPoint,
     Site,
+    SkosBroaderRelation,
 )
 from arqtrad_schema.datamodel.arqtrad_schema_pydantic import Thing as _Thing
 from arqtrad_schema.datamodel.arqtrad_schema_pydantic import Work as _Work
@@ -241,6 +242,24 @@ class Concept(Thing, _Concept):
         for name in CONCEPT_REF_FIELDS:
             for i, ref in enumerate(getattr(self, name) or []):
                 yield name, i, ref
+
+    @property
+    def broader_preferred(self) -> tuple[str, SkosBroaderRelation] | None:
+        """Retorna somente o ancestral preferencial e o tipo de relação que o conceito tem com ele.
+
+        :param self: o próprio conceito.
+        :return: Um tuple com o id do ancestral e o tipo de relação (genérica, partitiva ou
+        instancial), se houver.
+        :rtype: tuple[str, SkosBroaderRelation] | None
+        """
+        if not self.broader:
+            return None
+        for parent in self.broader:
+            if parent.broader_preferred:
+                parent_concept = parent.refid
+                return (parent_concept, parent.broader_match)
+            continue
+        return None
 
     @property
     def broader_ids(self) -> set[str] | None:

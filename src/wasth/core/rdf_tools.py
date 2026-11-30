@@ -11,6 +11,7 @@ from functools import cache
 from arqtrad_schema.datamodel.arqtrad_schema_pydantic import (
     SkosBroaderRelation,
     SkosMappingRelation,
+    SkosNarrowerRelation,
     linkml_meta,
 )
 from rdflib import Graph, Literal, Namespace, URIRef
@@ -44,6 +45,13 @@ BROADER_PREDICATES = {
     SkosBroaderRelation.instantial: ISO.broaderInstantial,
 }
 
+NARROWER_PREDICATES = {
+    SkosNarrowerRelation.narrower: SKOS.narrower,
+    SkosNarrowerRelation.generic: ISO.narrowerGeneric,
+    SkosNarrowerRelation.partitive: ISO.narrowerPartitive,
+    SkosNarrowerRelation.instantial: ISO.narrowerInstantial,
+}
+
 MAPPING_PREDICATES = {
     SkosMappingRelation.exact: SKOS.exactMatch,
     SkosMappingRelation.close: SKOS.closeMatch,
@@ -53,15 +61,11 @@ MAPPING_PREDICATES = {
 }
 
 
-def narrower_predicate(broader_predicate: SkosBroaderRelation) -> URIRef:
+def narrower_predicate(broader_predicate: SkosBroaderRelation) -> SkosNarrowerRelation:
     """Gera as categorias de descendentes a partir das categorias de ancestrais."""
-    if broader_predicate == SKOS.broader:
-        return SKOS.narrower
-
-    local_name = str(broader_predicate).rsplit("#", 1)[-1]
-    narrower_name = local_name.replace("broader", "narrower", 1)
-
-    return URIRef(f"{ISO}{narrower_name}")
+    if broader_predicate is SkosBroaderRelation.broader:
+        return SkosNarrowerRelation.narrower
+    return SkosNarrowerRelation(broader_predicate.value)
 
 
 @cache
@@ -112,11 +116,13 @@ def add_concept(graph: Graph, concept: Concept) -> None:
 
     for reference in concept.broader or []:
         parent = reference_id(reference)
-        broader = BROADER_PREDICATES[reference.broader_match]
+        broader = reference.broader_match
         narrower = narrower_predicate(broader)
+        broader_uri = BROADER_PREDICATES[broader]
+        narrower_uri = NARROWER_PREDICATES[narrower]
 
-        graph.add((subject, broader, parent))
-        graph.add((parent, narrower, subject))
+        graph.add((subject, broader_uri, parent))
+        graph.add((parent, narrower_uri, subject))
 
         if reference.broader_preferred:
             graph.add((subject, ISO.broaderPreferred, parent))
