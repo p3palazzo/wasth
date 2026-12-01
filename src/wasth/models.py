@@ -152,6 +152,7 @@ class Thing(_Thing):
 
     @model_validator(mode="after")
     def exactly_one_author_field(self):
+        """Verifica se a ficha define `author` ou `authors`, mas não ambos."""
         has_author = self.author is not None
         has_authors = bool(self.authors)  # empty list counts as absent
         if has_author == has_authors:
@@ -204,8 +205,7 @@ class Work(Thing, _Work):
             self.id = expected
         elif str(self.id).strip().upper() != expected:
             raise ValueError(f"""
-                `id` {self.id!r} não corresponde ao OLC {expected!r} 
-                calculado a partir das coordenadas do sítio.
+`id` {self.id!r} não corresponde ao OLC {expected!r} calculado a partir das coordenadas do sítio.
             """)
         return self
 

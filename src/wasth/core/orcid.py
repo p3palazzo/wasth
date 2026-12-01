@@ -104,6 +104,7 @@ class OrcidName(BaseModel):
     )
     @classmethod
     def unwrap_orcid_value(cls, value: object) -> object:
+        """Retorna o valor do orcid se estiver num dicionário."""
         if isinstance(value, dict):
             return value.get("value")
         return value
@@ -135,34 +136,41 @@ class OrcidRecord(BaseModel):
     person: OrcidPerson | None = None
 
     def _name(self) -> OrcidName | None:
+        """Nome da pessoa."""
         person = self.person
         return person.name if person is not None else None
 
     @property
     def orcid(self) -> str:
+        """Retorna o ORCiD simples."""
         return self.orcid_identifier.orcid
 
     @property
     def uri(self) -> str:
+        """Retorna a URI do ORCiD."""
         return f"https://orcid.org/{self.orcid}"
 
     @property
     def credit_name(self) -> str | None:
+        """O nome pelo qual a pessoa escolheu ser identificada."""
         name = self._name()
         return name.credit_name if name is not None else None
 
     @property
     def given_names(self) -> str | None:
+        """Nomes próprios."""
         name = self._name()
         return name.given_names if name is not None else None
 
     @property
     def family_name(self) -> str | None:
+        """Sobrenomes."""
         name = self._name()
         return name.family_name if name is not None else None
 
     @property
     def biography(self) -> str | None:
+        """Nota biográfica."""
         return (
             self.person.biography.content
             if self.person and self.person.biography
@@ -171,9 +179,11 @@ class OrcidRecord(BaseModel):
 
     @property
     def full_name(self) -> str | None:
+        """Nome completo composto a partir dos nomes próprios e sobrenomes."""
         parts = [part for part in (self.given_names, self.family_name) if part]
         return " ".join(parts) or None
 
     @property
     def display_name(self) -> str | None:
+        """Versão preferencial do nome."""
         return self.credit_name or self.full_name

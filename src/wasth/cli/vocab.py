@@ -107,7 +107,11 @@ def export(
         ),
     ] = None,
 ) -> None:
-    pass
+    """Exporta o grafo no formato graphML."""
+    state: AppState = ctx.obj
+    config_source = Path(state.config["vocab"])
+    source_dir = source or config_source
+    graph_file = graph_file or Path("vocab.graphml")
 
 
 @app.callback(invoke_without_command=True)

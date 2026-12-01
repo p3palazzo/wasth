@@ -6,7 +6,7 @@ O módulo só depende dos atributos `id`, `broader`, `relation`, `mapping`,
 arquivos, de um banco de dados ou de qualquer outro suporte.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from graphlib import CycleError, TopologicalSorter
 from typing import Self
 
@@ -26,9 +26,11 @@ from .rdf_tools import build_vocabulary_graph, narrower_predicate
 # --------------------------------------------------------------------------------------------------
 @dataclass
 class Vocabulary:
+    """Modelo do vocabulário controlado, contém dicionário de conceitos, grafo e lista de erros."""
+
     concepts: dict[str, Concept]
-    graph: Graph
-    load_errors: list[tuple[str, str]]
+    load_errors: list[tuple[str, str]] = field(default_factory=list)
+    graph: Graph = field(default_factory=Graph)
 
     @classmethod
     def from_concepts(cls, models: list[Concept]) -> Self:
@@ -37,21 +39,20 @@ class Vocabulary:
         load_errors = []
         for concept in models:
             if concepts.get(concept.id):
-                load_errors.append((concept.id, "`id` duplicado."))
+                load_errors.append((concept.id, "Identificador repetido."))
             else:
                 concepts[concept.id] = concept
-        graph = build_vocabulary_graph(models)
+        graph = build_vocabulary_graph(concepts)
         return cls(concepts=concepts, graph=graph, load_errors=load_errors)
 
-    # ------------------------------------------------------------- checks
-    def check(self) -> list[str]:
+    def check(self) -> list[tuple[str, str]]:
         """Retorna uma lista de problemas legíveis (vazia = vocabulário íntegro).
 
         :param self: O próprio vocabulário.
         :return: Lista com mensagens de erro, se houver.
         :rtype: list[str]
         """
-        problems = [f"{where}: {msg}" for where, msg in self.load_errors]
+        problems = [(where, f": {msg}") for where, msg in self.load_errors]
 
         # Alvos inexistentes (mapping aponta para vocabulários externos: ignorado).
         for cid, c in self.concepts.items():
@@ -59,14 +60,16 @@ class Vocabulary:
                 target = ref.refid
                 if name != "mapping" and target not in self.concepts:
                     problems.append(
-                        f"{cid}: {name}[{i}] aponta para {target!r}, que não existe."
+                        (cid, f"{name}[{i}] aponta para {target!r}, que não existe.")
                     )
 
         # Ciclos em broader.
         try:
             TopologicalSorter(self._broader_dict()).prepare()
         except CycleError as exc:
-            problems.append(f"Ciclo em `broader`: {' -> '.join(map(str, exc.args[1]))}")
+            problems.append(
+                ("", f"Ciclo em `broader`: {' -> '.join(map(str, exc.args[1]))}")
+            )
             return problems  # ancestors() abaixo assume ausência de ciclos
 
         for cid, c in self.concepts.items():
@@ -76,25 +79,30 @@ class Vocabulary:
                 if other in self.hierarchy_up(
                     self.concepts[cid]
                 ) or cid in self.hierarchy_up(self.concepts[other]):
-                    problems.append(f"""
-                    {cid}: `relation` com {other!r}, que é ancestral/descendente (viola SKOS S27).
-                    """)
+                    problems.append(
+                        (
+                            cid,
+                            f"""
+                            `relation` com {other!r}, que é ancestral/descendente (viola SKOS S27).
+                            """,
+                        )
+                    )
                 # skos:related é simétrica.
                 elif cid not in (self.concepts[other].relation_ids or set()):
-                    problems.append(f"{cid}: `relation` com {other!r} não é recíproca.")
+                    problems.append((cid, f"`relation` com {other!r} não é recíproca."))
 
             # A descrição da classe exige citação bibliográfica.
             if not c.bibliographic_citation:
-                problems.append(f"{cid}: sem `bibliographic_citation`.")
+                problems.append((cid, "sem `bibliographic_citation`."))
         return problems
 
     def _broader_dict(self) -> dict[str, set[str]]:
         """Retorna um dicionário com cada id de conceito e os respetivos ancestrais."""
         broader_dict = {}
-        for id, c in self.concepts.items():
+        for cid, c in self.concepts.items():
             if c.concept_type == "facet" or not c.broader_ids:
                 continue
-            broader_dict[id] = set(c.broader_ids)
+            broader_dict[cid] = set(c.broader_ids)
         return broader_dict
 
     def hierarchy_up(
