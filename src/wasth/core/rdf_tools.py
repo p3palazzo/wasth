@@ -138,7 +138,7 @@ def add_concept(graph: Graph, concept: Concept) -> None:
         graph.add((subject, MAPPING_PREDICATES[reference.mapping_match], external))
 
 
-def build_vocabulary_graph(concepts: list[Concept]) -> Graph:
+def build_vocabulary_graph(concepts: dict[str, Concept]) -> Graph:
     """Inicializa o grafo preenchendo-o com a lista de conceitos recebida."""
     graph = Graph()
 
@@ -146,12 +146,66 @@ def build_vocabulary_graph(concepts: list[Concept]) -> Graph:
     graph.bind("skos", SKOS)
     graph.bind("iso", ISO)
 
-    count = 1
-    for concept in concepts:
+    count = 0
+    for concept in concepts.values():
         add_concept(graph, concept)
+        count += 1
         rprint(
             f"{count}. [b]{concept.title}[/b] [dim]({concept.concept_type})[/dim] adicionado ao grafo."
         )
-        count += 1
 
     return graph
+
+
+def local_label(graph: Graph, uri: URIRef) -> str:
+    """Tenta recuperar o nome preferencial do sujeito."""
+    for language in LABEL_LANGUAGES:
+        labels = graph.preferredLabel(uri, lang=language)
+
+        if labels:
+            return str(labels[0][1])
+
+    labels = graph.preferred_label(uri)
+
+    if labels:
+        return str(labels[0][1])
+
+    return uri.rsplit("/", 1)[-1]
+
+
+def export_graphml(graph: Graph, file: Path) -> Path | None:
+    nodes = set()
+    edges = []
+
+    for s, p, o in graph:
+        if p in BROADER_PREDICATES.values():
+            nodes.add(s)
+            nodes.add(o)
+            edges.append((o, s, str(p)))
+
+    lines = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<graphml xmlns="http://graphml.graphdrawing.org/xmlns">',
+        '  <key id="label" for="node" attr.name="label" attr.type="string"/>',
+        '  <key id="relation" for="edge" attr.name="relation" attr.type="string"/>',
+        '  <graph id="vocabulary" edgedefault="directed">',
+    ]
+
+    for uri in sorted(nodes, key=str):
+        label = xmlescape(local_label(graph, uri))
+        lines.append(f'    <node id="{uri}"><data key="label">{label}</data></node>')
+
+    for parent, child, relation in edges:
+        lines.append(
+            f'    <edge source="{parent}" target="{child}">'
+            f'<data key="relation">{relation}</data></edge>'
+        )
+
+    lines.extend(
+        [
+            "  </graph>",
+            "</graphml>",
+        ]
+    )
+
+    file.write_text("\n".join(lines), encoding="utf-8")
