@@ -107,7 +107,7 @@ def export(
         ),
     ] = None,
 ) -> None:
-    """Exporta o grafo no formato graphML."""
+    """Exporta o vocabulário no formato graphML."""
     state: AppState = ctx.obj
     config_source = Path(state.config["vocab"])
     source_dir = source or config_source
